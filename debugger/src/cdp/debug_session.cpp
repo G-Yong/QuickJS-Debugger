@@ -949,6 +949,13 @@ int DebugSession::debug_trace_handler(JSContext *ctx,
     if (!self->enabled_.load()) return 0;
     if (line <= 0) return 0;
 
+    // While paused, the only JavaScript that runs is the debugger's own
+    // evaluate/set-variable helper (JS_EvalInStackFrame).  Its trace events
+    // must not be mistaken for debuggee events: they would push a
+    // "<debugger-eval>" frame onto frame_stack_ and inflate the depth that
+    // step_out()/step_over() start from.
+    if (self->paused_.load()) return 0;
+
     // Convert atoms to C strings (valid only for the duration of this callback)
     const char *filename_str = JS_AtomToCString(ctx, filename);
     const char *funcname_str = JS_AtomToCString(ctx, funcname);
@@ -965,7 +972,16 @@ int DebugSession::debug_trace_handler(JSContext *ctx,
 
     if (!filename_str) return 0;
 
-    printf("---->[DBG] Trace: %s:%d in %s\n", filename_str, line, funcname_str ? funcname_str : "(anonymous)");
+    // JS_DEBUG_TRACE_RETURN is emitted at a return instruction, before the
+    // frame is popped.  It shares its line with the statement event of the
+    // same `return`, so it must not trigger breakpoints again; and it is only
+    // meaningful for stepping out, where it is what makes the caller
+    // observable when it returns right after a call (`return n * f(n - 1)`).
+    const bool is_return = (flags & JS_DEBUG_TRACE_RETURN) != 0;
+
+    printf("---->[DBG] Trace: %s:%d in %s%s\n", filename_str, line,
+           funcname_str ? funcname_str : "(anonymous)",
+           is_return ? " (return)" : "");
 
     int depth = JS_GetStackDepth(ctx);
 
@@ -998,8 +1014,9 @@ int DebugSession::debug_trace_handler(JSContext *ctx,
         return 0;
     }
 
-    // Check breakpoints (in all modes)
-    if (self->check_breakpoint(filename_str, line)) {
+    // Check breakpoints (in all modes).  Return events are skipped: the
+    // statement event of the same `return` already had the chance to match.
+    if (!is_return && self->check_breakpoint(filename_str, line)) {
         // Find which breakpoint
         int bp_id = 0;
         {
@@ -1044,9 +1061,11 @@ int DebugSession::debug_trace_handler(JSContext *ctx,
         break;
 
     case StepMode::Into:
-        // Pause on the next line/statement
-        if (line != self->step_start_line_ ||
-            (filename_str && self->step_start_file_ != filename_str)) {
+        // Pause on the next line/statement (return events belong to the
+        // frame we are already stepping in)
+        if (!is_return &&
+            (line != self->step_start_line_ ||
+             (filename_str && self->step_start_file_ != filename_str))) {
             self->step_mode_.store(StepMode::None);
             self->do_pause(ctx, filename_str, funcname_str, line, col, PauseReason::Step, 0);
         }
@@ -1054,7 +1073,7 @@ int DebugSession::debug_trace_handler(JSContext *ctx,
 
     case StepMode::Over:
         // Pause on next line at the same or lower depth
-        if (depth <= self->step_start_depth_) {
+        if (!is_return && depth <= self->step_start_depth_) {
             if (line != self->step_start_line_ ||
                 (filename_str && self->step_start_file_ != filename_str)) {
                 self->step_mode_.store(StepMode::None);
@@ -1064,7 +1083,9 @@ int DebugSession::debug_trace_handler(JSContext *ctx,
         break;
 
     case StepMode::Out:
-        // Pause when we return to a lower depth
+        // Pause when we return to a lower depth.  Both statement events and
+        // return events qualify: a caller that ends with `return n * f(n-1)`
+        // has no statement of its own left after the call.
         if (depth < self->step_start_depth_) {
             self->step_mode_.store(StepMode::None);
             self->do_pause(ctx, filename_str, funcname_str, line, col, PauseReason::Step, 0);

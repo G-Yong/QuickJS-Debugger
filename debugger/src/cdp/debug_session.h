@@ -93,7 +93,8 @@ public:
                                    const json::Value& new_value_json,
                                    const std::string& call_frame_id);
 
-    // --- QuickJS debug trace handler (OP_debug / OP_debugger_stmt callback) ---
+    // --- QuickJS debug trace handler (OP_debug / OP_debugger_stmt /
+    //     JS_DEBUG_TRACE_RETURN callback) ---
     static int debug_trace_handler(JSContext *ctx,
                           JSAtom filename, JSAtom funcname,
                           int line, int col,

@@ -13,6 +13,11 @@ add_executable(debug_session_cycle_test
     src/cdp/debug_session.cpp
 )
 
+add_executable(debug_session_step_test
+    tests/debug_session_step_test.cpp
+    src/cdp/debug_session.cpp
+)
+
 target_include_directories(qjs_debug PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/cdp
@@ -25,8 +30,15 @@ target_include_directories(debug_session_cycle_test PRIVATE
     ${CMAKE_SOURCE_DIR}/quickjs
 )
 
+target_include_directories(debug_session_step_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/cdp
+    ${CMAKE_SOURCE_DIR}/quickjs
+)
+
 target_link_libraries(qjs_debug PRIVATE qjs)
 target_link_libraries(debug_session_cycle_test PRIVATE qjs)
+target_link_libraries(debug_session_step_test PRIVATE qjs)
 
 if(WIN32)
     target_link_libraries(qjs_debug PRIVATE ws2_32)
@@ -40,12 +52,19 @@ if(WIN32)
         WIN32_LEAN_AND_MEAN
         _WIN32_WINNT=0x0601
     )
+    target_compile_definitions(debug_session_step_test PRIVATE
+        _CRT_SECURE_NO_WARNINGS
+        WIN32_LEAN_AND_MEAN
+        _WIN32_WINNT=0x0601
+    )
 endif()
 
 if(UNIX)
     find_package(Threads REQUIRED)
     target_link_libraries(qjs_debug PRIVATE Threads::Threads)
     target_link_libraries(debug_session_cycle_test PRIVATE Threads::Threads)
+    target_link_libraries(debug_session_step_test PRIVATE Threads::Threads)
 endif()
 
 add_test(NAME debug_session_cycle_test COMMAND debug_session_cycle_test)
+add_test(NAME debug_session_step_test COMMAND debug_session_step_test)
